@@ -243,4 +243,94 @@ jobs:
           url='https://github.com/duxlabs-dev'
           license=('custom')
           options=('strip' '!debug' '!lto')
-          depends=($dependencies
+          depends=($dependencies)
+          source=()
+          sha256sums=()
+
+          package() {
+            install -d "\$pkgdir"
+            cp -a "\$startdir/payload/." "\$pkgdir/"
+          }
+          EOF
+
+            cd "$pkgdir"
+            PKGDEST="$output_dir" makepkg \
+              --nodeps \
+              --cleanbuild \
+              --noconfirm \
+              --force
+
+            mapfile -t packages < <(
+              find "$output_dir" -maxdepth 1 -type f \
+                -name "${name}-*.pkg.tar.zst" \
+                ! -name '*-debug-*'
+            )
+
+            if [[ "${#packages[@]}" -ne 1 ]]; then
+              echo "Expected one main package for $name, found ${#packages[@]}"
+              find "$output_dir" -maxdepth 1 -type f -printf '%f\n'
+              return 1
+            fi
+
+            package_file="${packages[0]}"
+
+            if [[ "$publish" == "true" ]]; then
+              install -Dm644 "$package_file" \
+                "$DIST/${name}-${pkgver}-1-x86_64_v3.pkg.tar.zst"
+              echo "- **${label}** (\`${name}\` \`${pkgver}\`)" >> "$PKG_LIST_FILE"
+              echo "Created (released): ${name}-${pkgver}-1-x86_64_v3.pkg.tar.zst"
+            else
+              echo "Created (build-only, skipped release): $(basename "$package_file")"
+            fi
+          }
+
+          build_arch_package dux-calendar-git "Dux Calendar" "$CAL_STAGE"     "$SOURCES/dux-calendar" "'quickshell'"            true
+          build_arch_package dux-gop-git      "Dux GOP"      "$GOP_STAGE"     "$SOURCES/dux-gop"      ""                        true
+          build_arch_package dux-files-git    "Dux Files"    "$FILES_STAGE"   "$SOURCES/dux-files"    "'quickshell'"            "$RELEASE_DUX_FILES"
+          # To re-enable releasing dux-files-git in the future, change RELEASE_DUX_FILES above to:
+          # RELEASE_DUX_FILES: ${{ inputs.release_dux_files || true }}
+          build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'quickshell'"   true
+
+          # Generate checksums and release body
+          cd "$DIST"
+          sha256sum *.pkg.tar.zst > SHA256SUMS
+
+          cat > "$NOTES" <<EOF
+          ## Dux Apps - Arch Linux Packages
+
+          Optimized for **Zen 3 / x86-64-v3** (\`GOAMD64=v3\`, \`-march=znver3 -O2\`, \`pack-relative-relocs\`, ultra Zstd).
+
+          ### Packages
+          $(cat "$PKG_LIST_FILE")
+
+          Dux Greeter is built with \`QTBASE=1\`. Package architecture metadata remains \`x86_64\`; the \`_x86_64_v3\` suffix identifies the optimized target.
+
+          ### Install & Verify
+          \`\`\`bash
+          sha256sum -c SHA256SUMS
+          sudo pacman -U ./*.pkg.tar.zst
+          \`\`\`
+          EOF
+
+          ccache -s || true
+          BUILD
+
+      - name: Generate release metadata
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:8}"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "tag=dux-apps-${GITHUB_RUN_NUMBER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Dux Apps - Arch Linux x86-64-v3
+          body_path: dux-build/dist/RELEASE_BODY.md
+          files: |
+            dux-build/dist/*.pkg.tar.zst
+            dux-build/dist/SHA256SUMS
+          fail_on_unmatched_files: true
+          make_latest: true
