@@ -158,11 +158,11 @@ jobs:
 
           # Build Dux GOP
           GOP_STAGE="$STAGES/dux-gop"
-          mkdir -p "$GOP_STAGE"
+          mkdir -p "$GOP_STAGE/usr/bin"
           cd "$SOURCES/dux-gop"
           make -j"${NPROC}"
-          make PREFIX=/usr DESTDIR="$GOP_STAGE" install
-          test -x "$GOP_STAGE/usr/bin/dgop"
+          test -x bin/dgop
+          install -Dm755 bin/dgop "$GOP_STAGE/usr/bin/dgop"
 
           # Build Dux Files (always built & packaged; release controlled by RELEASE_DUX_FILES)
           FILES_STAGE="$STAGES/dux-files"
