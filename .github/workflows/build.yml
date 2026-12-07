@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           HASH=$(
-            for repo in dux-calendar dux-gop dux-files dux-greeter; do
+            for repo in dux-calendar dux-gop dux-files dux-greeter dux-icons dux-edit; do
               git ls-remote "https://github.com/duxlabs-dev/${repo}.git" HEAD | awk '{print $1}'
             done | sha256sum | cut -c1-12
           )
@@ -133,7 +133,7 @@ jobs:
           export CGO_LDFLAGS="$LDFLAGS"
           export CMAKE_INTERPROCEDURAL_OPTIMIZATION=ON
 
-          # Clone all 4 repos in parallel (keep full history for pkgver commit count)
+          # Clone all 6 repos in parallel (keep full history for pkgver commit count)
           clone_repo() {
             local name="$1"
             local url="$2"
@@ -144,6 +144,8 @@ jobs:
           clone_repo dux-gop      https://github.com/duxlabs-dev/dux-gop.git &
           clone_repo dux-files    https://github.com/duxlabs-dev/dux-files.git &
           clone_repo dux-greeter  https://github.com/duxlabs-dev/dux-greeter.git &
+          clone_repo dux-icons    https://github.com/duxlabs-dev/dux-icons.git &
+          clone_repo dux-edit     https://github.com/duxlabs-dev/dux-edit.git &
           wait
 
           # Build Dux Calendar
@@ -156,11 +158,11 @@ jobs:
 
           # Build Dux GOP
           GOP_STAGE="$STAGES/dux-gop"
-          mkdir -p "$GOP_STAGE/usr/bin"
+          mkdir -p "$GOP_STAGE"
           cd "$SOURCES/dux-gop"
           make -j"${NPROC}"
-          test -x bin/dgop
-          install -Dm755 bin/dgop "$GOP_STAGE/usr/bin/dgop"
+          make PREFIX=/usr DESTDIR="$GOP_STAGE" install
+          test -x "$GOP_STAGE/usr/bin/dgop"
 
           # Build Dux Files (always built & packaged; release controlled by RELEASE_DUX_FILES)
           FILES_STAGE="$STAGES/dux-files"
@@ -178,6 +180,22 @@ jobs:
           make QTBASE=1 PREFIX=/usr DESTDIR="$GREETER_STAGE" install
           test -x "$GREETER_STAGE/usr/bin/dms-greeter"
 
+          # Build Dux Icons
+          ICONS_STAGE="$STAGES/dux-icons"
+          mkdir -p "$ICONS_STAGE"
+          cd "$SOURCES/dux-icons"
+          make -j"${NPROC}"
+          make PREFIX=/usr DESTDIR="$ICONS_STAGE" install
+          test -n "$(find "$ICONS_STAGE/usr/bin" -maxdepth 1 -type f -executable 2>/dev/null)"
+
+          # Build Dux Edit
+          EDIT_STAGE="$STAGES/dux-edit"
+          mkdir -p "$EDIT_STAGE"
+          cd "$SOURCES/dux-edit"
+          make -j"${NPROC}"
+          make PREFIX=/usr DESTDIR="$EDIT_STAGE" install
+          test -n "$(find "$EDIT_STAGE/usr/bin" -maxdepth 1 -type f -executable 2>/dev/null)"
+
           # Add license and README files
           add_docs() {
             local repo="$1"
@@ -192,6 +210,8 @@ jobs:
           add_docs "$SOURCES/dux-gop"      "$GOP_STAGE"     dux-gop-git
           add_docs "$SOURCES/dux-files"    "$FILES_STAGE"   dux-files-git
           add_docs "$SOURCES/dux-greeter"  "$GREETER_STAGE" dux-greeter
+          add_docs "$SOURCES/dux-icons"    "$ICONS_STAGE"   dux-icons-git
+          add_docs "$SOURCES/dux-edit"     "$EDIT_STAGE"    dux-edit-git
 
           # Verify GOAMD64=v3 in every Go binary
           verify_go_binary() {
@@ -204,6 +224,9 @@ jobs:
           verify_go_binary "$GOP_STAGE/usr/bin/dgop"
           verify_go_binary "$FILES_STAGE/usr/bin/dfiles"
           verify_go_binary "$GREETER_STAGE/usr/bin/dms-greeter"
+          for bin in "$ICONS_STAGE"/usr/bin/* "$EDIT_STAGE"/usr/bin/*; do
+            [[ -x "$bin" && -f "$bin" ]] && verify_go_binary "$bin"
+          done
 
           # Initialize dynamic release notes
           PKG_LIST_FILE="$ROOT/released_packages.md"
@@ -290,6 +313,8 @@ jobs:
           # To re-enable releasing dux-files-git in the future, change RELEASE_DUX_FILES above to:
           # RELEASE_DUX_FILES: ${{ inputs.release_dux_files || true }}
           build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'quickshell'"   true
+          build_arch_package dux-icons-git    "Dux Icons"    "$ICONS_STAGE"   "$SOURCES/dux-icons"    ""                        true
+          build_arch_package dux-edit-git     "Dux Edit"     "$EDIT_STAGE"    "$SOURCES/dux-edit"     "'dux-qt-base'"           true
 
           # Generate checksums and release body
           cd "$DIST"
