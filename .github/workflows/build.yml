@@ -59,9 +59,15 @@ jobs:
         run: |
           set -euo pipefail
           HASH=$(
-            for repo in dux-calendar dux-gop dux-files dux-greeter dux-icons dux-edit; do
-              git ls-remote "https://github.com/duxlabs-dev/${repo}.git" HEAD | awk '{print $1}'
-            done | sha256sum | cut -c1-12
+            {
+              for repo in dux-calendar dux-gop dux-files dux-greeter dux-edit; do
+                git ls-remote "https://github.com/duxlabs-dev/${repo}.git" HEAD | awk '{print $1}'
+              done
+              # Official repo
+              # git ls-remote "https://github.com/duxlabs-dev/dux-icons.git" HEAD | awk '{print $1}'
+              # My repo (temporary fix branch)
+              git ls-remote "https://github.com/Ravi-Kishor/dux-icons.git" "refs/heads/fix/mozilla-context-fill-and-jamesdsp-alias" | awk '{print $1}'
+            } | sha256sum | cut -c1-12
           )
           echo "hash=${HASH}" >> "$GITHUB_OUTPUT"
 
@@ -137,15 +143,25 @@ jobs:
           clone_repo() {
             local name="$1"
             local url="$2"
-            git clone --recurse-submodules --shallow-submodules "$url" "$SOURCES/$name"
+            local branch="${3:-}"
+            if [[ -n "$branch" ]]; then
+              git clone --branch "$branch" --recurse-submodules --shallow-submodules "$url" "$SOURCES/$name"
+            else
+              git clone --recurse-submodules --shallow-submodules "$url" "$SOURCES/$name"
+            fi
           }
 
           clone_repo dux-calendar https://github.com/duxlabs-dev/dux-calendar.git &
           clone_repo dux-gop      https://github.com/duxlabs-dev/dux-gop.git &
           clone_repo dux-files    https://github.com/duxlabs-dev/dux-files.git &
           clone_repo dux-greeter  https://github.com/duxlabs-dev/dux-greeter.git &
-          clone_repo dux-icons    https://github.com/duxlabs-dev/dux-icons.git &
           clone_repo dux-edit     https://github.com/duxlabs-dev/dux-edit.git &
+
+          # Official repo
+          # clone_repo dux-icons  https://github.com/duxlabs-dev/dux-icons.git &
+          # My repo (temporary fix branch)
+          clone_repo dux-icons    https://github.com/Ravi-Kishor/dux-icons.git fix/mozilla-context-fill-and-jamesdsp-alias &
+
           wait
 
           # Build Dux Calendar
