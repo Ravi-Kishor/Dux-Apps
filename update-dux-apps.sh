@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -12,11 +11,14 @@ REPO="Ravi-Kishor/Dux-Apps"
 STATE_DIR="/var/lib/dux-apps"
 STATE_FILE="$STATE_DIR/installed-tag"
 
-PACKAGES=(
+# Required packages expected in every release; optional packages
+# (such as dux-files-git) are installed automatically if present.
+REQUIRED_PACKAGES=(
   "dux-calendar-git"
-  "dux-files-git"
   "dux-gop-git"
-  "greetd-dms-greeter-git"
+  "dux-greeter"
+  "dux-icons-git"
+  "dux-edit-git"
 )
 
 # ============================================================
@@ -35,7 +37,7 @@ require() {
 
 for CMD in \
   curl jq tar zstd sha256sum pacman install \
-  mktemp grep awk sed tee
+  mktemp grep awk sed tee sort
 do
   require "$CMD"
 done
@@ -100,26 +102,29 @@ TAG_NAME="$(
 echo "Latest release: $TAG_NAME"
 
 # ============================================================
-# Locate package assets
+# Discover package assets dynamically
 # ============================================================
 
-ASSET_NAMES=()
+mapfile -t ASSET_NAMES < <(
+  jq -r '
+    .assets[].name
+    | select(endswith("-x86_64_v3.pkg.tar.zst"))
+  ' <<<"$RELEASE_JSON" | LC_ALL=C sort
+)
 
-for PACKAGE in "${PACKAGES[@]}"; do
-  mapfile -t MATCHES < <(
-    jq -r --arg prefix "$PACKAGE-" '
-      .assets[].name
-      | select(
-          startswith($prefix)
-          and endswith("-x86_64_v3.pkg.tar.zst")
-        )
-    ' <<<"$RELEASE_JSON"
-  )
+[[ "${#ASSET_NAMES[@]}" -gt 0 ]] ||
+  die "No x86-64-v3 Arch package assets found in release $TAG_NAME."
 
-  [[ "${#MATCHES[@]}" -eq 1 ]] ||
-    die "Expected exactly one release asset for $PACKAGE."
-
-  ASSET_NAMES+=("${MATCHES[0]}")
+# Ensure every required package is present in the release
+for REQ_PKG in "${REQUIRED_PACKAGES[@]}"; do
+  MATCH_COUNT=0
+  for ASSET in "${ASSET_NAMES[@]}"; do
+    if [[ "$ASSET" == "${REQ_PKG}-"* ]]; then
+      ((MATCH_COUNT += 1))
+    fi
+  done
+  [[ "$MATCH_COUNT" -eq 1 ]] ||
+    die "Expected exactly one release asset for required package '$REQ_PKG' (found: $MATCH_COUNT)."
 done
 
 MANIFEST_COUNT="$(
@@ -129,6 +134,12 @@ MANIFEST_COUNT="$(
 
 [[ "$MANIFEST_COUNT" -eq 1 ]] ||
   die "Release must contain exactly one SHA256SUMS file."
+
+echo
+echo "Discovered release packages (${#ASSET_NAMES[@]}):"
+for ASSET in "${ASSET_NAMES[@]}"; do
+  echo "  • $ASSET"
+done
 
 # ============================================================
 # Update selection
@@ -242,14 +253,13 @@ echo
 echo "🔍 Validating Arch package archives..."
 
 PACKAGE_PATHS=()
+INSTALLED_PACKAGES=()
 
-for INDEX in "${!PACKAGES[@]}"; do
-  PACKAGE="${PACKAGES[$INDEX]}"
-  ASSET="${ASSET_NAMES[$INDEX]}"
+for ASSET in "${ASSET_NAMES[@]}"; do
   FILE="$DOWNLOAD_DIR/$ASSET"
 
   echo
-  echo "Checking: $PACKAGE"
+  echo "Checking: $ASSET"
 
   # Validate Zstandard compression.
   zstd -t "$FILE" >/dev/null ||
@@ -260,7 +270,6 @@ for INDEX in "${!PACKAGES[@]}"; do
     die "Invalid tar archive: $ASSET"
 
   # Extract .PKGINFO directly.
-  # Avoid tar-listing pipelines with grep under pipefail.
   PKGINFO="$(
     tar --zstd -xOf "$FILE" .PKGINFO 2>/dev/null ||
     tar --zstd -xOf "$FILE" ./.PKGINFO 2>/dev/null ||
@@ -270,13 +279,13 @@ for INDEX in "${!PACKAGES[@]}"; do
   [[ -n "$PKGINFO" ]] ||
     die "Could not extract .PKGINFO from $ASSET."
 
-  # Validate internal package name.
+  # Read internal package name and ensure filename starts with it.
   INTERNAL_NAME="$(
     awk -F ' = ' '$1 == "pkgname" { print $2; exit }' \
       <<<"$PKGINFO"
   )"
 
-  [[ "$INTERNAL_NAME" == "$PACKAGE" ]] ||
+  [[ -n "$INTERNAL_NAME" && "$ASSET" == "${INTERNAL_NAME}-"* ]] ||
     die "Package name mismatch in $ASSET (found: ${INTERNAL_NAME:-unknown})."
 
   # Validate architecture.
@@ -302,6 +311,7 @@ for INDEX in "${!PACKAGES[@]}"; do
   echo "   Arch:    $INTERNAL_ARCH"
 
   PACKAGE_PATHS+=("$FILE")
+  INSTALLED_PACKAGES+=("$INTERNAL_NAME")
 done
 
 # ============================================================
@@ -334,7 +344,7 @@ printf '%s\n' "$TAG_NAME" |
 echo
 echo "🔎 Verifying installed packages..."
 
-"${SUDO[@]}" pacman -Q "${PACKAGES[@]}" ||
+"${SUDO[@]}" pacman -Q "${INSTALLED_PACKAGES[@]}" ||
   die "Could not verify all installed packages."
 
 echo
@@ -345,9 +355,9 @@ echo
 echo "Release: $TAG_NAME"
 echo
 echo "Installed packages:"
-printf '  - %s\n' "${PACKAGES[@]}"
+printf '  - %s\n' "${INSTALLED_PACKAGES[@]}"
 
 echo
-echo "Remove all four packages with:"
-echo "  sudo pacman -Rns ${PACKAGES[*]}"
+echo "Remove all installed packages with:"
+echo "  sudo pacman -Rns ${INSTALLED_PACKAGES[*]}"
 echo
