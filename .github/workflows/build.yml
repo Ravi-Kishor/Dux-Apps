@@ -5,8 +5,20 @@ on:
     - cron: "0 */12 * * *"
   workflow_dispatch:
     inputs:
+      target_app:
+        description: "App to build (select 'all' for full suite)"
+        type: choice
+        default: "all"
+        options:
+          - all
+          - dux-calendar
+          - dux-gop
+          - dux-files
+          - dux-greeter
+          - dux-icons
+          - dux-edit
       release_dux_files:
-        description: "Include dux-files-git in the GitHub Release"
+        description: "Include dux-files-git in the GitHub Release (when building all)"
         type: boolean
         default: false
   push:
@@ -56,17 +68,24 @@ jobs:
 
       - name: Resolve upstream commits for cache key
         id: upstream
+        env:
+          TARGET_APP: ${{ inputs.target_app || 'all' }}
         run: |
           set -euo pipefail
           HASH=$(
             {
+              echo "target=${TARGET_APP}"
               for repo in dux-calendar dux-gop dux-files dux-greeter dux-edit; do
-                git ls-remote "https://github.com/duxlabs-dev/${repo}.git" HEAD | awk '{print $1}'
+                if [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "$repo" ]]; then
+                  git ls-remote "https://github.com/duxlabs-dev/${repo}.git" HEAD | awk '{print $1}'
+                fi
               done
-              # Official repo
-              # git ls-remote "https://github.com/duxlabs-dev/dux-icons.git" HEAD | awk '{print $1}'
-              # My repo (temporary fix branch)
-              git ls-remote "https://github.com/Ravi-Kishor/dux-icons.git" "refs/heads/fix/mozilla-context-fill-and-jamesdsp-alias" | awk '{print $1}'
+              if [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "dux-icons" ]]; then
+                # Official repo
+                # git ls-remote "https://github.com/duxlabs-dev/dux-icons.git" HEAD | awk '{print $1}'
+                # My repo (temporary fix branch)
+                git ls-remote "https://github.com/Ravi-Kishor/dux-icons.git" "refs/heads/fix/mozilla-context-fill-and-jamesdsp-alias" | awk '{print $1}'
+              fi
             } | sha256sum | cut -c1-12
           )
           echo "hash=${HASH}" >> "$GITHUB_OUTPUT"
@@ -99,12 +118,14 @@ jobs:
       - name: Build and package applications
         shell: bash
         env:
-          # Keep dux-files-git built (with docs) but excluded from release by default
+          TARGET_APP: ${{ inputs.target_app || 'all' }}
+          # Keep dux-files-git built (with docs) but excluded from release by default when building all
           RELEASE_DUX_FILES: "false"
         run: |
           runuser -u builder -- env \
             HOME="/home/builder" \
             GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            TARGET_APP="$TARGET_APP" \
             RELEASE_DUX_FILES="$RELEASE_DUX_FILES" \
             bash -s <<'BUILD'
 
@@ -129,8 +150,9 @@ jobs:
           export CMAKE_C_COMPILER_LAUNCHER="ccache"
           export CMAKE_CXX_COMPILER_LAUNCHER="ccache"
 
-          # Target x86-64-v3 / Zen 3 (lean -O2 + relative relocs)
+          # Target x86-64-v3 / Zen 3 (lean -O2 + relative relocs + stripped Go binaries)
           export GOAMD64=v3
+          export GOFLAGS="-trimpath -ldflags=-s -ldflags=-w"
           export CFLAGS="-march=znver3 -mtune=znver3 -O2 -pipe -fno-plt"
           export CXXFLAGS="$CFLAGS"
           export LDFLAGS="-Wl,-O2,--as-needed,-z,pack-relative-relocs"
@@ -139,7 +161,11 @@ jobs:
           export CGO_LDFLAGS="$LDFLAGS"
           export CMAKE_INTERPROCEDURAL_OPTIMIZATION=ON
 
-          # Clone all 6 repos in parallel (keep full history for pkgver commit count)
+          should_build() {
+            [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "$1" ]]
+          }
+
+          # Clone selected repo(s) in parallel (keep full history for pkgver commit count)
           clone_repo() {
             local name="$1"
             local url="$2"
@@ -151,68 +177,21 @@ jobs:
             fi
           }
 
-          clone_repo dux-calendar https://github.com/duxlabs-dev/dux-calendar.git &
-          clone_repo dux-gop      https://github.com/duxlabs-dev/dux-gop.git &
-          clone_repo dux-files    https://github.com/duxlabs-dev/dux-files.git &
-          clone_repo dux-greeter  https://github.com/duxlabs-dev/dux-greeter.git &
-          clone_repo dux-edit     https://github.com/duxlabs-dev/dux-edit.git &
-
-          # Official repo
-          # clone_repo dux-icons  https://github.com/duxlabs-dev/dux-icons.git &
-          # My repo (temporary fix branch)
-          clone_repo dux-icons    https://github.com/Ravi-Kishor/dux-icons.git fix/mozilla-context-fill-and-jamesdsp-alias &
+          should_build dux-calendar && clone_repo dux-calendar https://github.com/duxlabs-dev/dux-calendar.git &
+          should_build dux-gop      && clone_repo dux-gop      https://github.com/duxlabs-dev/dux-gop.git &
+          should_build dux-files    && clone_repo dux-files    https://github.com/duxlabs-dev/dux-files.git &
+          should_build dux-greeter  && clone_repo dux-greeter  https://github.com/duxlabs-dev/dux-greeter.git &
+          should_build dux-edit     && clone_repo dux-edit     https://github.com/duxlabs-dev/dux-edit.git &
+          if should_build dux-icons; then
+            # Official repo
+            # clone_repo dux-icons  https://github.com/duxlabs-dev/dux-icons.git &
+            # My repo (temporary fix branch)
+            clone_repo dux-icons    https://github.com/Ravi-Kishor/dux-icons.git fix/mozilla-context-fill-and-jamesdsp-alias &
+          fi
 
           wait
 
-          # Build Dux Calendar
-          CAL_STAGE="$STAGES/dux-calendar"
-          mkdir -p "$CAL_STAGE"
-          cd "$SOURCES/dux-calendar"
-          make -j"${NPROC}"
-          make PREFIX=/usr DESTDIR="$CAL_STAGE" install
-          test -x "$CAL_STAGE/usr/bin/dcal"
-
-          # Build Dux GOP
-          GOP_STAGE="$STAGES/dux-gop"
-          mkdir -p "$GOP_STAGE/usr/bin"
-          cd "$SOURCES/dux-gop"
-          make -j"${NPROC}"
-          test -x bin/dgop
-          install -Dm755 bin/dgop "$GOP_STAGE/usr/bin/dgop"
-
-          # Build Dux Files (always built & packaged; release controlled by RELEASE_DUX_FILES)
-          FILES_STAGE="$STAGES/dux-files"
-          mkdir -p "$FILES_STAGE"
-          cd "$SOURCES/dux-files"
-          make -j"${NPROC}"
-          make PREFIX=/usr DESTDIR="$FILES_STAGE" install
-          test -x "$FILES_STAGE/usr/bin/dfiles"
-
-          # Build Dux Greeter with Qt Base integration
-          GREETER_STAGE="$STAGES/dux-greeter"
-          mkdir -p "$GREETER_STAGE"
-          cd "$SOURCES/dux-greeter"
-          make -j"${NPROC}" QTBASE=1 build
-          make QTBASE=1 PREFIX=/usr DESTDIR="$GREETER_STAGE" install
-          test -x "$GREETER_STAGE/usr/bin/dms-greeter"
-
-          # Build Dux Icons
-          ICONS_STAGE="$STAGES/dux-icons"
-          mkdir -p "$ICONS_STAGE"
-          cd "$SOURCES/dux-icons"
-          make -j"${NPROC}"
-          make PREFIX=/usr DESTDIR="$ICONS_STAGE" install
-          test -n "$(find "$ICONS_STAGE/usr/bin" -maxdepth 1 -type f -executable 2>/dev/null)"
-
-          # Build Dux Edit
-          EDIT_STAGE="$STAGES/dux-edit"
-          mkdir -p "$EDIT_STAGE"
-          cd "$SOURCES/dux-edit"
-          make -j"${NPROC}"
-          make PREFIX=/usr DESTDIR="$EDIT_STAGE" install
-          test -n "$(find "$EDIT_STAGE/usr/bin" -maxdepth 1 -type f -executable 2>/dev/null)"
-
-          # Add license and README files
+          # Helper: add license and README files
           add_docs() {
             local repo="$1"
             local stage="$2"
@@ -222,27 +201,98 @@ jobs:
             [[ -f "$repo/README.md" ]] && install -Dm644 "$repo/README.md" "$stage/usr/share/doc/$package/README.md"
           }
 
-          add_docs "$SOURCES/dux-calendar" "$CAL_STAGE"     dux-calendar-git
-          add_docs "$SOURCES/dux-gop"      "$GOP_STAGE"     dux-gop-git
-          add_docs "$SOURCES/dux-files"    "$FILES_STAGE"   dux-files-git
-          add_docs "$SOURCES/dux-greeter"  "$GREETER_STAGE" dux-greeter
-          add_docs "$SOURCES/dux-icons"    "$ICONS_STAGE"   dux-icons-git
-          add_docs "$SOURCES/dux-edit"     "$EDIT_STAGE"    dux-edit-git
-
-          # Verify GOAMD64=v3 in every Go binary
+          # Helper: verify GOAMD64=v3 in Go binaries
           verify_go_binary() {
             local binary="$1"
             echo "Checking: $binary"
             go version -m "$binary" | grep -F 'GOAMD64=v3'
           }
 
-          verify_go_binary "$CAL_STAGE/usr/bin/dcal"
-          verify_go_binary "$GOP_STAGE/usr/bin/dgop"
-          verify_go_binary "$FILES_STAGE/usr/bin/dfiles"
-          verify_go_binary "$GREETER_STAGE/usr/bin/dms-greeter"
-          for bin in "$ICONS_STAGE"/usr/bin/* "$EDIT_STAGE"/usr/bin/*; do
-            [[ -x "$bin" && -f "$bin" ]] && verify_go_binary "$bin"
-          done
+          # Build Dux Calendar
+          if should_build dux-calendar; then
+            CAL_STAGE="$STAGES/dux-calendar"
+            mkdir -p "$CAL_STAGE"
+            cd "$SOURCES/dux-calendar"
+            make -j"${NPROC}"
+            make PREFIX=/usr DESTDIR="$CAL_STAGE" install
+            test -x "$CAL_STAGE/usr/bin/dcal"
+            add_docs "$SOURCES/dux-calendar" "$CAL_STAGE" dux-calendar-git
+            verify_go_binary "$CAL_STAGE/usr/bin/dcal"
+          fi
+
+          # Build Dux GOP
+          if should_build dux-gop; then
+            GOP_STAGE="$STAGES/dux-gop"
+            mkdir -p "$GOP_STAGE/usr/bin"
+            cd "$SOURCES/dux-gop"
+            make -j"${NPROC}"
+            test -x bin/dgop
+            install -Dm755 bin/dgop "$GOP_STAGE/usr/bin/dgop"
+            add_docs "$SOURCES/dux-gop" "$GOP_STAGE" dux-gop-git
+            verify_go_binary "$GOP_STAGE/usr/bin/dgop"
+          fi
+
+          # Build Dux Files
+          if should_build dux-files; then
+            FILES_STAGE="$STAGES/dux-files"
+            mkdir -p "$FILES_STAGE"
+            cd "$SOURCES/dux-files"
+            make -j"${NPROC}"
+            make PREFIX=/usr DESTDIR="$FILES_STAGE" install
+            test -x "$FILES_STAGE/usr/bin/dfiles"
+            add_docs "$SOURCES/dux-files" "$FILES_STAGE" dux-files-git
+            verify_go_binary "$FILES_STAGE/usr/bin/dfiles"
+          fi
+
+          # Build Dux Greeter with Qt Base integration
+          if should_build dux-greeter; then
+            GREETER_STAGE="$STAGES/dux-greeter"
+            mkdir -p "$GREETER_STAGE"
+            cd "$SOURCES/dux-greeter"
+            make -j"${NPROC}" QTBASE=1 build
+            make QTBASE=1 PREFIX=/usr DESTDIR="$GREETER_STAGE" install
+            test -x "$GREETER_STAGE/usr/bin/dms-greeter"
+            add_docs "$SOURCES/dux-greeter" "$GREETER_STAGE" dux-greeter
+            verify_go_binary "$GREETER_STAGE/usr/bin/dms-greeter"
+          fi
+
+          # Build Dux Icons
+          if should_build dux-icons; then
+            ICONS_STAGE="$STAGES/dux-icons"
+            mkdir -p "$ICONS_STAGE"
+            cd "$SOURCES/dux-icons"
+            make -j"${NPROC}"
+            make PREFIX=/usr DESTDIR="$ICONS_STAGE" install
+            test -n "$(find "$ICONS_STAGE/usr/bin" -maxdepth 1 -type f -executable 2>/dev/null)"
+            add_docs "$SOURCES/dux-icons" "$ICONS_STAGE" dux-icons-git
+            for bin in "$ICONS_STAGE"/usr/bin/*; do
+              [[ -x "$bin" && -f "$bin" ]] && verify_go_binary "$bin"
+            done
+          fi
+
+          # Build Dux Edit (standalone CGO_ENABLED=0 + withshell, no dux-qt-runtime/cpptrace needed)
+          if should_build dux-edit; then
+            EDIT_STAGE="$STAGES/dux-edit"
+            mkdir -p "$EDIT_STAGE/usr/bin"
+            cd "$SOURCES/dux-edit"
+            VERSION_TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo "0.0.0")"
+            BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            make -C core sync-shell
+            (
+              cd core
+              CGO_ENABLED=0 go build \
+                -tags withshell \
+                -trimpath \
+                -ldflags "-s -w -X main.Version=${VERSION_TAG#v} -X main.Commit=$(git rev-parse HEAD) -X main.BuildTime=${BUILD_TIME}" \
+                -o "$EDIT_STAGE/usr/bin/dedit" \
+                ./cmd/dedit
+            )
+            install -Dm644 assets/dev.duxlabs.edit.svg "$EDIT_STAGE/usr/share/icons/hicolor/scalable/apps/dev.duxlabs.edit.svg"
+            [[ -f assets/dev.duxlabs.edit.desktop ]] && install -Dm644 assets/dev.duxlabs.edit.desktop "$EDIT_STAGE/usr/share/applications/dev.duxlabs.edit.desktop"
+            test -x "$EDIT_STAGE/usr/bin/dedit"
+            add_docs "$SOURCES/dux-edit" "$EDIT_STAGE" dux-edit-git
+            verify_go_binary "$EDIT_STAGE/usr/bin/dedit"
+          fi
 
           # Initialize dynamic release notes
           PKG_LIST_FILE="$ROOT/released_packages.md"
@@ -323,14 +373,16 @@ jobs:
             fi
           }
 
-          build_arch_package dux-calendar-git "Dux Calendar" "$CAL_STAGE"     "$SOURCES/dux-calendar" "'quickshell'"            true
-          build_arch_package dux-gop-git      "Dux GOP"      "$GOP_STAGE"     "$SOURCES/dux-gop"      ""                        true
-          build_arch_package dux-files-git    "Dux Files"    "$FILES_STAGE"   "$SOURCES/dux-files"    "'quickshell'"            "$RELEASE_DUX_FILES"
-          # To re-enable releasing dux-files-git in the future, change RELEASE_DUX_FILES above to:
-          # RELEASE_DUX_FILES: ${{ inputs.release_dux_files || true }}
-          build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'quickshell'"   true
-          build_arch_package dux-icons-git    "Dux Icons"    "$ICONS_STAGE"   "$SOURCES/dux-icons"    ""                        true
-          build_arch_package dux-edit-git     "Dux Edit"     "$EDIT_STAGE"    "$SOURCES/dux-edit"     "'dux-qt-base'"           true
+          # If user explicitly picked dux-files in workflow_dispatch, publish it automatically
+          PUBLISH_FILES="$RELEASE_DUX_FILES"
+          [[ "$TARGET_APP" == "dux-files" ]] && PUBLISH_FILES="true"
+
+          should_build dux-calendar && build_arch_package dux-calendar-git "Dux Calendar" "$CAL_STAGE"     "$SOURCES/dux-calendar" "'quickshell'"          true
+          should_build dux-gop      && build_arch_package dux-gop-git      "Dux GOP"      "$GOP_STAGE"     "$SOURCES/dux-gop"      ""                      true
+          should_build dux-files    && build_arch_package dux-files-git    "Dux Files"    "$FILES_STAGE"   "$SOURCES/dux-files"    "'quickshell'"          "$PUBLISH_FILES"
+          should_build dux-greeter  && build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'quickshell'" true
+          should_build dux-icons    && build_arch_package dux-icons-git    "Dux Icons"    "$ICONS_STAGE"   "$SOURCES/dux-icons"    ""                      true
+          should_build dux-edit     && build_arch_package dux-edit-git     "Dux Edit"     "$EDIT_STAGE"    "$SOURCES/dux-edit"     "'quickshell'"          true
 
           # Generate checksums and release body
           cd "$DIST"
@@ -340,11 +392,12 @@ jobs:
           ## Dux Apps - Arch Linux Packages
 
           Optimized for **Zen 3 / x86-64-v3** (\`GOAMD64=v3\`, \`-march=znver3 -O2\`, \`pack-relative-relocs\`, ultra Zstd).
+          Build scope: \`${TARGET_APP}\`
 
           ### Packages
           $(cat "$PKG_LIST_FILE")
 
-          Dux Greeter is built with \`QTBASE=1\`. Package architecture metadata remains \`x86_64\`; the \`_x86_64_v3\` suffix identifies the optimized target.
+          Package architecture metadata remains \`x86_64\`; the \`_x86_64_v3\` suffix identifies the optimized target.
 
           ### Install & Verify
           \`\`\`bash
@@ -358,20 +411,28 @@ jobs:
 
       - name: Generate release metadata
         id: meta
+        env:
+          TARGET_APP: ${{ inputs.target_app || 'all' }}
         run: |
           SHORT_SHA="${GITHUB_SHA:0:8}"
           echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
-          echo "tag=dux-apps-${GITHUB_RUN_NUMBER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          if [[ "$TARGET_APP" == "all" ]]; then
+            echo "tag=dux-apps-${GITHUB_RUN_NUMBER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "title=Dux Apps - Arch Linux x86-64-v3" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${TARGET_APP}-${GITHUB_RUN_NUMBER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "title=${TARGET_APP} - Arch Linux x86-64-v3" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Dux Apps - Arch Linux x86-64-v3
+          name: ${{ steps.meta.outputs.title }}
           body_path: dux-build/dist/RELEASE_BODY.md
           files: |
             dux-build/dist/*.pkg.tar.zst
             dux-build/dist/SHA256SUMS
           fail_on_unmatched_files: true
-          make_latest: true
+          make_latest: ${{ (inputs.target_app || 'all') == 'all' }}
