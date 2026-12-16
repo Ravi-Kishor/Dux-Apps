@@ -211,7 +211,7 @@ jobs:
             GOP_STAGE="$STAGES/dux-gop"
             mkdir -p "$GOP_STAGE/usr/bin"
             cd "$SOURCES/dux-gop"
-            make -j"${NPROC}"
+            env -u GOFLAGS GOFLAGS="-trimpath" make -j"${NPROC}"
             test -x bin/dgop
             install -Dm755 bin/dgop "$GOP_STAGE/usr/bin/dgop"
             add_docs "$SOURCES/dux-gop" "$GOP_STAGE" dux-gop-git
