@@ -206,12 +206,12 @@ jobs:
             finalize_go_binary "$CAL_STAGE/usr/bin/dcal"
           fi
 
-          # Build Dux GOP (standalone Go CLI tool)
+          # Build Dux GOP (pass GOFLAGS as make argument to override Makefile's internal GOFLAGS)
           if should_build dux-gop; then
             GOP_STAGE="$STAGES/dux-gop"
             mkdir -p "$GOP_STAGE/usr/bin"
             cd "$SOURCES/dux-gop"
-            env -u GOFLAGS GOFLAGS="-trimpath" make -j"${NPROC}"
+            make -j"${NPROC}" GOFLAGS="-trimpath"
             test -x bin/dgop
             install -Dm755 bin/dgop "$GOP_STAGE/usr/bin/dgop"
             add_docs "$SOURCES/dux-gop" "$GOP_STAGE" dux-gop-git
