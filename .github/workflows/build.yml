@@ -206,7 +206,7 @@ jobs:
             finalize_go_binary "$CAL_STAGE/usr/bin/dcal"
           fi
 
-          # Build Dux GOP
+          # Build Dux GOP (standalone Go CLI tool)
           if should_build dux-gop; then
             GOP_STAGE="$STAGES/dux-gop"
             mkdir -p "$GOP_STAGE/usr/bin"
@@ -230,7 +230,7 @@ jobs:
             finalize_go_binary "$FILES_STAGE/usr/bin/dfiles"
           fi
 
-          # Build Dux Greeter (pure Go binary loading libdux-qt-base.so.0 at runtime)
+          # Build Dux Greeter (pure Go binary loading external runtime)
           if should_build dux-greeter; then
             GREETER_STAGE="$STAGES/dux-greeter"
             mkdir -p "$GREETER_STAGE"
@@ -242,7 +242,7 @@ jobs:
             finalize_go_binary "$GREETER_STAGE/usr/bin/dms-greeter"
           fi
 
-          # Build Dux Icons
+          # Build Dux Icons (standalone Go CLI tool)
           if should_build dux-icons; then
             ICONS_STAGE="$STAGES/dux-icons"
             mkdir -p "$ICONS_STAGE"
@@ -256,7 +256,7 @@ jobs:
             done
           fi
 
-          # Build Dux Edit (QTBASE=0: pure Go binary + dedit alias, no embedded runtime/cpptrace)
+          # Build Dux Edit (QTBASE=0: pure Go binary + dedit alias)
           if should_build dux-edit; then
             EDIT_STAGE="$STAGES/dux-edit"
             mkdir -p "$EDIT_STAGE"
@@ -368,7 +368,7 @@ jobs:
           ## Dux Apps - Arch Linux Packages
 
           Optimized for **Ryzen 5 5600GT / Zen 3 (\`x86-64-v3\`)**:
-          - Pure Go (\`GOAMD64=v3\`, \`CGO_ENABLED=0\`, \`QTBASE=0\`) — zero embedded \`cpptrace\` bloat
+          - Pure Go (\`GOAMD64=v3\`, \`CGO_ENABLED=0\`, \`QTBASE=0\` for GUI apps)
           - Fully stripped (\`-trimpath\`, \`strip --strip-all\`, \`!debug\`)
           - Maximum Zstd archive compression (\`--ultra -22\`)
           - Build scope: \`${TARGET_APP}\`
