@@ -353,12 +353,12 @@ jobs:
           PUBLISH_FILES="$RELEASE_DUX_FILES"
           [[ "$TARGET_APP" == "dux-files" ]] && PUBLISH_FILES="true"
 
-          should_build dux-calendar && build_arch_package dux-calendar-git "Dux Calendar" "$CAL_STAGE"     "$SOURCES/dux-calendar" "'dux-qt-base'"            true
-          should_build dux-gop      && build_arch_package dux-gop-git      "Dux GOP"      "$GOP_STAGE"     "$SOURCES/dux-gop"      ""                         true
-          should_build dux-files    && build_arch_package dux-files-git    "Dux Files"    "$FILES_STAGE"   "$SOURCES/dux-files"    "'dux-qt-base'"            "$PUBLISH_FILES"
-          should_build dux-greeter  && build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'dux-qt-base'"   true
-          should_build dux-icons    && build_arch_package dux-icons-git    "Dux Icons"    "$ICONS_STAGE"   "$SOURCES/dux-icons"    ""                         true
-          should_build dux-edit     && build_arch_package dux-edit-git     "Dux Edit"     "$EDIT_STAGE"    "$SOURCES/dux-edit"     "'dux-qt-base'"            true
+          should_build dux-calendar && build_arch_package dux-calendar-git "Dux Calendar" "$CAL_STAGE"     "$SOURCES/dux-calendar" "'dux-qt-runtime'"            true
+          should_build dux-gop      && build_arch_package dux-gop-git      "Dux GOP"      "$GOP_STAGE"     "$SOURCES/dux-gop"      ""                            true
+          should_build dux-files    && build_arch_package dux-files-git    "Dux Files"    "$FILES_STAGE"   "$SOURCES/dux-files"    "'dux-qt-runtime'"            "$PUBLISH_FILES"
+          should_build dux-greeter  && build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'dux-qt-runtime'"   true
+          should_build dux-icons    && build_arch_package dux-icons-git    "Dux Icons"    "$ICONS_STAGE"   "$SOURCES/dux-icons"    ""                            true
+          should_build dux-edit     && build_arch_package dux-edit-git     "Dux Edit"     "$EDIT_STAGE"    "$SOURCES/dux-edit"     "'dux-qt-runtime'"            true
 
           # Generate checksums and release body
           cd "$DIST"
@@ -369,7 +369,7 @@ jobs:
 
           Optimized for **Ryzen 5 5600GT / Zen 3 (\`x86-64-v3\`)**:
           - Pure Go (\`GOAMD64=v3\`, \`CGO_ENABLED=0\`, \`QTBASE=0\`) — zero embedded \`cpptrace\` bloat
-          - Fully stripped (\`-trimpath\`, \`-ldflags="-s -w"\`, \`strip --strip-all\`, \`!debug\`)
+          - Fully stripped (\`-trimpath\`, \`strip --strip-all\`, \`!debug\`)
           - Maximum Zstd archive compression (\`--ultra -22\`)
           - Build scope: \`${TARGET_APP}\`
 
