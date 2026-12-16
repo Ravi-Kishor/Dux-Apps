@@ -1,4 +1,4 @@
-name: Build Dux Apps - Arch Linux x86-64-v3
+name: Build Dux Apps - Arch Linux x86-64-v3 (Zen 3)
 
 on:
   schedule:
@@ -46,25 +46,13 @@ jobs:
           pacman -Sy --noconfirm archlinux-keyring
           pacman -Syu --noconfirm --needed \
             base-devel \
+            binutils \
             git \
             go \
-            zstd \
-            cmake \
-            ninja \
-            ccache \
-            qt6-base \
-            qt6-declarative \
-            qt6-shadertools \
-            vulkan-headers \
-            cli11 \
-            wayland-protocols \
-            pipewire \
-            polkit \
-            greetd \
-            quickshell
+            zstd
 
-          # Enable multi-threaded ultra Zstd compression in makepkg
-          sed -i 's/^COMPRESSZST=.*/COMPRESSZST=(zstd -c -T0 --ultra -20 -)/' /etc/makepkg.conf
+          # Enable multi-threaded maximum Zstd compression in makepkg
+          sed -i 's/^COMPRESSZST=.*/COMPRESSZST=(zstd -c -T0 --ultra -22 -)/' /etc/makepkg.conf
 
       - name: Resolve upstream commits for cache key
         id: upstream
@@ -96,16 +84,14 @@ jobs:
           useradd --create-home --shell /bin/bash builder
           mkdir -p \
             /home/builder/go/pkg/mod \
-            /home/builder/.cache/go-build \
-            /home/builder/.cache/ccache
+            /home/builder/.cache/go-build
 
-      - name: Cache Go modules, Go build cache, and ccache
+      - name: Cache Go modules and Go build cache
         uses: actions/cache@v4
         with:
           path: |
             /home/builder/go/pkg/mod
             /home/builder/.cache/go-build
-            /home/builder/.cache/ccache
           key: dux-apps-zen3-${{ runner.os }}-${{ steps.upstream.outputs.hash }}
           restore-keys: |
             dux-apps-zen3-${{ runner.os }}-
@@ -120,7 +106,7 @@ jobs:
         env:
           TARGET_APP: ${{ inputs.target_app || 'all' }}
           # Keep dux-files-git built (with docs) but excluded from release by default when building all
-          RELEASE_DUX_FILES: "false"
+          RELEASE_DUX_FILES: ${{ inputs.release_dux_files || false }}
         run: |
           runuser -u builder -- env \
             HOME="/home/builder" \
@@ -139,27 +125,24 @@ jobs:
 
           mkdir -p "$SOURCES" "$STAGES" "$DIST"
 
-          # Parallelism & caching
+          # Parallelism & Go caches
           NPROC="$(nproc)"
           export MAKEFLAGS="-j${NPROC}"
-          export CMAKE_BUILD_PARALLEL_LEVEL="${NPROC}"
           export GOPATH="/home/builder/go"
           export GOMODCACHE="/home/builder/go/pkg/mod"
           export GOCACHE="/home/builder/.cache/go-build"
-          export CCACHE_DIR="/home/builder/.cache/ccache"
-          export CMAKE_C_COMPILER_LAUNCHER="ccache"
-          export CMAKE_CXX_COMPILER_LAUNCHER="ccache"
 
-          # Target x86-64-v3 / Zen 3 (lean -O2 + relative relocs + stripped Go binaries)
+          # Ryzen 5 5600GT (Zen 3 / x86-64-v3) + smallest stripped pure-Go binaries (no CGO / no cpptrace)
+          export CGO_ENABLED=0
           export GOAMD64=v3
           export GOFLAGS="-trimpath -ldflags=-s -ldflags=-w"
-          export CFLAGS="-march=znver3 -mtune=znver3 -O2 -pipe -fno-plt"
+          export CFLAGS="-march=znver3 -mtune=znver3 -O2 -pipe -fno-plt -ffunction-sections -fdata-sections"
           export CXXFLAGS="$CFLAGS"
-          export LDFLAGS="-Wl,-O2,--as-needed,-z,pack-relative-relocs"
+          export LDFLAGS="-Wl,-O2,--gc-sections,--as-needed,-z,pack-relative-relocs,-s"
           export CGO_CFLAGS="$CFLAGS"
           export CGO_CXXFLAGS="$CXXFLAGS"
           export CGO_LDFLAGS="$LDFLAGS"
-          export CMAKE_INTERPROCEDURAL_OPTIMIZATION=ON
+          export QTBASE=0
 
           should_build() {
             [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "$1" ]]
@@ -201,11 +184,14 @@ jobs:
             [[ -f "$repo/README.md" ]] && install -Dm644 "$repo/README.md" "$stage/usr/share/doc/$package/README.md"
           }
 
-          # Helper: verify GOAMD64=v3 in Go binaries
-          verify_go_binary() {
+          # Helper: verify Zen 3 target, pure Go (no CGO/cpptrace), and strip remaining ELF metadata
+          finalize_go_binary() {
             local binary="$1"
-            echo "Checking: $binary"
+            echo "Verifying & stripping: $binary"
             go version -m "$binary" | grep -F 'GOAMD64=v3'
+            go version -m "$binary" | grep -F 'CGO_ENABLED=0'
+            strip --strip-all --remove-section=.comment --remove-section=.note.gnu.build-id "$binary" || true
+            ls -lh "$binary"
           }
 
           # Build Dux Calendar
@@ -213,11 +199,11 @@ jobs:
             CAL_STAGE="$STAGES/dux-calendar"
             mkdir -p "$CAL_STAGE"
             cd "$SOURCES/dux-calendar"
-            make -j"${NPROC}"
-            make PREFIX=/usr DESTDIR="$CAL_STAGE" install
+            make -j"${NPROC}" QTBASE=0
+            make QTBASE=0 PREFIX=/usr DESTDIR="$CAL_STAGE" install
             test -x "$CAL_STAGE/usr/bin/dcal"
             add_docs "$SOURCES/dux-calendar" "$CAL_STAGE" dux-calendar-git
-            verify_go_binary "$CAL_STAGE/usr/bin/dcal"
+            finalize_go_binary "$CAL_STAGE/usr/bin/dcal"
           fi
 
           # Build Dux GOP
@@ -229,7 +215,7 @@ jobs:
             test -x bin/dgop
             install -Dm755 bin/dgop "$GOP_STAGE/usr/bin/dgop"
             add_docs "$SOURCES/dux-gop" "$GOP_STAGE" dux-gop-git
-            verify_go_binary "$GOP_STAGE/usr/bin/dgop"
+            finalize_go_binary "$GOP_STAGE/usr/bin/dgop"
           fi
 
           # Build Dux Files
@@ -237,23 +223,23 @@ jobs:
             FILES_STAGE="$STAGES/dux-files"
             mkdir -p "$FILES_STAGE"
             cd "$SOURCES/dux-files"
-            make -j"${NPROC}"
-            make PREFIX=/usr DESTDIR="$FILES_STAGE" install
+            make -j"${NPROC}" QTBASE=0
+            make QTBASE=0 PREFIX=/usr DESTDIR="$FILES_STAGE" install
             test -x "$FILES_STAGE/usr/bin/dfiles"
             add_docs "$SOURCES/dux-files" "$FILES_STAGE" dux-files-git
-            verify_go_binary "$FILES_STAGE/usr/bin/dfiles"
+            finalize_go_binary "$FILES_STAGE/usr/bin/dfiles"
           fi
 
-          # Build Dux Greeter with Qt Base integration
+          # Build Dux Greeter (pure Go binary loading libdux-qt-base.so.0 at runtime)
           if should_build dux-greeter; then
             GREETER_STAGE="$STAGES/dux-greeter"
             mkdir -p "$GREETER_STAGE"
             cd "$SOURCES/dux-greeter"
-            make -j"${NPROC}" QTBASE=1 build
-            make QTBASE=1 PREFIX=/usr DESTDIR="$GREETER_STAGE" install
+            make -j"${NPROC}" QTBASE=0 build
+            make QTBASE=0 PREFIX=/usr DESTDIR="$GREETER_STAGE" install
             test -x "$GREETER_STAGE/usr/bin/dms-greeter"
             add_docs "$SOURCES/dux-greeter" "$GREETER_STAGE" dux-greeter
-            verify_go_binary "$GREETER_STAGE/usr/bin/dms-greeter"
+            finalize_go_binary "$GREETER_STAGE/usr/bin/dms-greeter"
           fi
 
           # Build Dux Icons
@@ -266,32 +252,22 @@ jobs:
             test -n "$(find "$ICONS_STAGE/usr/bin" -maxdepth 1 -type f -executable 2>/dev/null)"
             add_docs "$SOURCES/dux-icons" "$ICONS_STAGE" dux-icons-git
             for bin in "$ICONS_STAGE"/usr/bin/*; do
-              [[ -x "$bin" && -f "$bin" ]] && verify_go_binary "$bin"
+              [[ -x "$bin" && -f "$bin" && ! -L "$bin" ]] && finalize_go_binary "$bin"
             done
           fi
 
-          # Build Dux Edit (standalone CGO_ENABLED=0 + withshell, no dux-qt-runtime/cpptrace needed)
+          # Build Dux Edit (QTBASE=0: pure Go binary + dedit alias, no embedded runtime/cpptrace)
           if should_build dux-edit; then
             EDIT_STAGE="$STAGES/dux-edit"
-            mkdir -p "$EDIT_STAGE/usr/bin"
+            mkdir -p "$EDIT_STAGE"
             cd "$SOURCES/dux-edit"
-            VERSION_TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo "0.0.0")"
-            BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            make -C core sync-shell
-            (
-              cd core
-              CGO_ENABLED=0 go build \
-                -tags withshell \
-                -trimpath \
-                -ldflags "-s -w -X main.Version=${VERSION_TAG#v} -X main.Commit=$(git rev-parse HEAD) -X main.BuildTime=${BUILD_TIME}" \
-                -o "$EDIT_STAGE/usr/bin/dedit" \
-                ./cmd/dedit
-            )
-            install -Dm644 assets/dev.duxlabs.edit.svg "$EDIT_STAGE/usr/share/icons/hicolor/scalable/apps/dev.duxlabs.edit.svg"
-            [[ -f assets/dev.duxlabs.edit.desktop ]] && install -Dm644 assets/dev.duxlabs.edit.desktop "$EDIT_STAGE/usr/share/applications/dev.duxlabs.edit.desktop"
-            test -x "$EDIT_STAGE/usr/bin/dedit"
+            make -j"${NPROC}" QTBASE=0
+            make QTBASE=0 PREFIX=/usr DESTDIR="$EDIT_STAGE" install
+            test -n "$(find "$EDIT_STAGE/usr/bin" -maxdepth 1 -type f -executable 2>/dev/null)"
             add_docs "$SOURCES/dux-edit" "$EDIT_STAGE" dux-edit-git
-            verify_go_binary "$EDIT_STAGE/usr/bin/dedit"
+            for bin in "$EDIT_STAGE"/usr/bin/*; do
+              [[ -x "$bin" && -f "$bin" && ! -L "$bin" ]] && finalize_go_binary "$bin"
+            done
           fi
 
           # Initialize dynamic release notes
@@ -327,7 +303,7 @@ jobs:
           pkgname='$name'
           pkgver='$pkgver'
           pkgrel=1
-          pkgdesc='Dux Labs application - Zen 3 (x86-64-v3) build'
+          pkgdesc='Dux Labs application - Ryzen 5 5600GT / Zen 3 (x86-64-v3) build'
           arch=('x86_64')
           url='https://github.com/duxlabs-dev'
           license=('custom')
@@ -377,12 +353,12 @@ jobs:
           PUBLISH_FILES="$RELEASE_DUX_FILES"
           [[ "$TARGET_APP" == "dux-files" ]] && PUBLISH_FILES="true"
 
-          should_build dux-calendar && build_arch_package dux-calendar-git "Dux Calendar" "$CAL_STAGE"     "$SOURCES/dux-calendar" "'quickshell'"          true
-          should_build dux-gop      && build_arch_package dux-gop-git      "Dux GOP"      "$GOP_STAGE"     "$SOURCES/dux-gop"      ""                      true
-          should_build dux-files    && build_arch_package dux-files-git    "Dux Files"    "$FILES_STAGE"   "$SOURCES/dux-files"    "'quickshell'"          "$PUBLISH_FILES"
-          should_build dux-greeter  && build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'quickshell'" true
-          should_build dux-icons    && build_arch_package dux-icons-git    "Dux Icons"    "$ICONS_STAGE"   "$SOURCES/dux-icons"    ""                      true
-          should_build dux-edit     && build_arch_package dux-edit-git     "Dux Edit"     "$EDIT_STAGE"    "$SOURCES/dux-edit"     "'quickshell'"          true
+          should_build dux-calendar && build_arch_package dux-calendar-git "Dux Calendar" "$CAL_STAGE"     "$SOURCES/dux-calendar" "'dux-qt-base'"            true
+          should_build dux-gop      && build_arch_package dux-gop-git      "Dux GOP"      "$GOP_STAGE"     "$SOURCES/dux-gop"      ""                         true
+          should_build dux-files    && build_arch_package dux-files-git    "Dux Files"    "$FILES_STAGE"   "$SOURCES/dux-files"    "'dux-qt-base'"            "$PUBLISH_FILES"
+          should_build dux-greeter  && build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'dux-qt-base'"   true
+          should_build dux-icons    && build_arch_package dux-icons-git    "Dux Icons"    "$ICONS_STAGE"   "$SOURCES/dux-icons"    ""                         true
+          should_build dux-edit     && build_arch_package dux-edit-git     "Dux Edit"     "$EDIT_STAGE"    "$SOURCES/dux-edit"     "'dux-qt-base'"            true
 
           # Generate checksums and release body
           cd "$DIST"
@@ -391,8 +367,11 @@ jobs:
           cat > "$NOTES" <<EOF
           ## Dux Apps - Arch Linux Packages
 
-          Optimized for **Zen 3 / x86-64-v3** (\`GOAMD64=v3\`, \`-march=znver3 -O2\`, \`pack-relative-relocs\`, ultra Zstd).
-          Build scope: \`${TARGET_APP}\`
+          Optimized for **Ryzen 5 5600GT / Zen 3 (\`x86-64-v3\`)**:
+          - Pure Go (\`GOAMD64=v3\`, \`CGO_ENABLED=0\`, \`QTBASE=0\`) — zero embedded \`cpptrace\` bloat
+          - Fully stripped (\`-trimpath\`, \`-ldflags="-s -w"\`, \`strip --strip-all\`, \`!debug\`)
+          - Maximum Zstd archive compression (\`--ultra -22\`)
+          - Build scope: \`${TARGET_APP}\`
 
           ### Packages
           $(cat "$PKG_LIST_FILE")
@@ -405,8 +384,6 @@ jobs:
           sudo pacman -U ./*.pkg.tar.zst
           \`\`\`
           EOF
-
-          ccache -s || true
           BUILD
 
       - name: Generate release metadata
