@@ -132,10 +132,10 @@ jobs:
           export GOMODCACHE="/home/builder/go/pkg/mod"
           export GOCACHE="/home/builder/.cache/go-build"
 
-          # Ryzen 5 5600GT (Zen 3 / x86-64-v3) + smallest stripped pure-Go binaries (no CGO / no cpptrace)
+          # Ryzen 5 5600GT (Zen 3 / x86-64-v3) + pure-Go builds (no CGO / no cpptrace)
           export CGO_ENABLED=0
           export GOAMD64=v3
-          export GOFLAGS="-trimpath -ldflags=-s -ldflags=-w"
+          export GOFLAGS="-trimpath"
           export CFLAGS="-march=znver3 -mtune=znver3 -O2 -pipe -fno-plt -ffunction-sections -fdata-sections"
           export CXXFLAGS="$CFLAGS"
           export LDFLAGS="-Wl,-O2,--gc-sections,--as-needed,-z,pack-relative-relocs,-s"
