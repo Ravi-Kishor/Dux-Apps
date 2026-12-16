@@ -105,7 +105,6 @@ jobs:
         shell: bash
         env:
           TARGET_APP: ${{ inputs.target_app || 'all' }}
-          # Keep dux-files-git built (with docs) but excluded from release by default when building all
           RELEASE_DUX_FILES: ${{ inputs.release_dux_files || false }}
         run: |
           runuser -u builder -- env \
@@ -132,7 +131,8 @@ jobs:
           export GOMODCACHE="/home/builder/go/pkg/mod"
           export GOCACHE="/home/builder/.cache/go-build"
 
-          # Ryzen 5 5600GT (Zen 3 / x86-64-v3) + pure-Go builds (no CGO / no cpptrace)
+          # Clear any inherited GOFLAGS, then set Ryzen 5 5600GT (Zen 3 / x86-64-v3) pure-Go flags
+          unset GOFLAGS
           export CGO_ENABLED=0
           export GOAMD64=v3
           export GOFLAGS="-trimpath"
