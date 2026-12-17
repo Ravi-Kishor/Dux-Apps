@@ -110,6 +110,7 @@ jobs:
           pacman -Sy --noconfirm --noprogressbar archlinux-keyring
           pacman -Syu --noconfirm --noprogressbar --needed \
             base-devel \
+            binutils \
             git \
             go \
             zstd
@@ -280,12 +281,18 @@ jobs:
             ICONS_STAGE="$STAGES/dux-icons"
             mkdir -p "$ICONS_STAGE"
             cd "$SOURCES/dux-icons"
-            make -j"${NPROC}"
+            make -j"${NPROC}" LDFLAGS="-s -w"
             make PREFIX=/usr DESTDIR="$ICONS_STAGE" install
             test -n "$(find "$ICONS_STAGE/usr/bin" -maxdepth 1 -type f -executable 2>/dev/null)"
             add_docs "$SOURCES/dux-icons" "$ICONS_STAGE" dux-icons-git
             for bin in "$ICONS_STAGE"/usr/bin/*; do
-              [[ -x "$bin" && -f "$bin" && ! -L "$bin" ]] && finalize_go_binary "$bin"
+              if [[ -x "$bin" && -f "$bin" && ! -L "$bin" ]]; then
+                finalize_go_binary "$bin"
+                if readelf -S "$bin" | grep -q '\.debug_info'; then
+                  strip --strip-all "$bin"
+                  ls -lh "$bin"
+                fi
+              fi
             done
           fi
 
