@@ -61,7 +61,7 @@ jobs:
                   git ls-remote "https://github.com/duxlabs-dev/${repo}.git" HEAD | awk '{print $1}'
                 fi
               done
-              if [[ "$TARGET_APP" == "all" \vert{}\vert{} "$TARGET_APP" == "dux-icons" ]]; then
+              if [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "dux-icons" ]]; then
                 # Official repo
                 # git ls-remote "https://github.com/duxlabs-dev/dux-icons.git" HEAD | awk '{print $1}'
                 # My repo (temporary fix branch)
@@ -90,7 +90,7 @@ jobs:
             echo "title=$TITLE"
             echo "skip=$SKIP"
           } >> "$GITHUB_OUTPUT"
-          echo "Target: $TARGET_APP \vert{} Hash:$HASH | Tag: $TAG \vert{} Skip:$SKIP"
+          echo "Target: $TARGET_APP | Hash: $HASH | Tag: $TAG | Skip: $SKIP"
 
   build:
     name: Build Dux Apps (Zen 3 / 5600GT)
@@ -179,7 +179,7 @@ jobs:
           export QTBASE=0
 
           should_build() {
-            [[ "$TARGET_APP" == "all" \vert{}\vert{} "$TARGET_APP" == "$1" ]]
+            [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "$1" ]]
           }
 
           # Clone selected repo(s) in parallel (keep full history for pkgver commit count)
@@ -214,4 +214,223 @@ jobs:
             local stage="$2"
             local package="$3"
 
-            [[ -f "$repo/LICENSE" ]] && install -Dm
+            [[ -f "$repo/LICENSE" ]] && install -Dm644 "$repo/LICENSE" "$stage/usr/share/licenses/$package/LICENSE"
+            [[ -f "$repo/README.md" ]] && install -Dm644 "$repo/README.md" "$stage/usr/share/doc/$package/README.md"
+          }
+
+          # Helper: verify Zen 3 target & pure Go (no CGO/cpptrace); avoid GNU strip on Go binaries
+          finalize_go_binary() {
+            local binary="$1"
+            echo "Verifying: $binary"
+            go version -m "$binary" | grep -F 'GOAMD64=v3'
+            go version -m "$binary" | grep -F 'CGO_ENABLED=0'
+            ls -lh "$binary"
+          }
+
+          # Build Dux Calendar
+          if should_build dux-calendar; then
+            CAL_STAGE="$STAGES/dux-calendar"
+            mkdir -p "$CAL_STAGE"
+            cd "$SOURCES/dux-calendar"
+            make -j"${NPROC}" QTBASE=0
+            make QTBASE=0 PREFIX=/usr DESTDIR="$CAL_STAGE" install
+            test -x "$CAL_STAGE/usr/bin/dcal"
+            add_docs "$SOURCES/dux-calendar" "$CAL_STAGE" dux-calendar-git
+            finalize_go_binary "$CAL_STAGE/usr/bin/dcal"
+          fi
+
+          # Build Dux GOP (pass GOFLAGS as make argument to override Makefile's internal GOFLAGS)
+          if should_build dux-gop; then
+            GOP_STAGE="$STAGES/dux-gop"
+            mkdir -p "$GOP_STAGE/usr/bin"
+            cd "$SOURCES/dux-gop"
+            make -j"${NPROC}" GOFLAGS="-trimpath -buildvcs=false"
+            test -x bin/dgop
+            install -Dm755 bin/dgop "$GOP_STAGE/usr/bin/dgop"
+            add_docs "$SOURCES/dux-gop" "$GOP_STAGE" dux-gop-git
+            finalize_go_binary "$GOP_STAGE/usr/bin/dgop"
+          fi
+
+          # Build Dux Files
+          if should_build dux-files; then
+            FILES_STAGE="$STAGES/dux-files"
+            mkdir -p "$FILES_STAGE"
+            cd "$SOURCES/dux-files"
+            make -j"${NPROC}" QTBASE=0
+            make QTBASE=0 PREFIX=/usr DESTDIR="$FILES_STAGE" install
+            test -x "$FILES_STAGE/usr/bin/dfiles"
+            add_docs "$SOURCES/dux-files" "$FILES_STAGE" dux-files-git
+            finalize_go_binary "$FILES_STAGE/usr/bin/dfiles"
+          fi
+
+          # Build Dux Greeter (pure Go binary loading external runtime)
+          if should_build dux-greeter; then
+            GREETER_STAGE="$STAGES/dux-greeter"
+            mkdir -p "$GREETER_STAGE"
+            cd "$SOURCES/dux-greeter"
+            make -j"${NPROC}" QTBASE=0 build
+            make QTBASE=0 PREFIX=/usr DESTDIR="$GREETER_STAGE" install
+            test -x "$GREETER_STAGE/usr/bin/dms-greeter"
+            add_docs "$SOURCES/dux-greeter" "$GREETER_STAGE" dux-greeter
+            finalize_go_binary "$GREETER_STAGE/usr/bin/dms-greeter"
+          fi
+
+          # Build Dux Icons (standalone Go CLI tool)
+          if should_build dux-icons; then
+            ICONS_STAGE="$STAGES/dux-icons"
+            mkdir -p "$ICONS_STAGE"
+            cd "$SOURCES/dux-icons"
+            make -j"${NPROC}"
+            make PREFIX=/usr DESTDIR="$ICONS_STAGE" install
+            test -n "$(find "$ICONS_STAGE/usr/bin" -maxdepth 1 -type f -executable 2>/dev/null)"
+            add_docs "$SOURCES/dux-icons" "$ICONS_STAGE" dux-icons-git
+            for bin in "$ICONS_STAGE"/usr/bin/*; do
+              [[ -x "$bin" && -f "$bin" && ! -L "$bin" ]] && finalize_go_binary "$bin"
+            done
+          fi
+
+          # Build Dux Edit (QTBASE=0: pure Go binary + dedit alias)
+          if should_build dux-edit; then
+            EDIT_STAGE="$STAGES/dux-edit"
+            mkdir -p "$EDIT_STAGE"
+            cd "$SOURCES/dux-edit"
+            make -j"${NPROC}" QTBASE=0
+            make QTBASE=0 PREFIX=/usr DESTDIR="$EDIT_STAGE" install
+            test -n "$(find "$EDIT_STAGE/usr/bin" -maxdepth 1 -type f -executable 2>/dev/null)"
+            add_docs "$SOURCES/dux-edit" "$EDIT_STAGE" dux-edit-git
+            for bin in "$EDIT_STAGE"/usr/bin/*; do
+              [[ -x "$bin" && -f "$bin" && ! -L "$bin" ]] && finalize_go_binary "$bin"
+            done
+          fi
+
+          # Initialize dynamic release notes
+          PKG_LIST_FILE="$ROOT/released_packages.md"
+          : > "$PKG_LIST_FILE"
+
+          # Create a standalone Arch package from a staged filesystem
+          build_arch_package() {
+            local name="$1"
+            local label="$2"
+            local stage="$3"
+            local repo="$4"
+            local dependencies="$5"
+            local publish="${6:-true}"
+
+            local count short_sha pkgver pkgdir payload output_dir package_file
+            local -a packages
+
+            cd "$repo"
+            count="$(git rev-list --count HEAD)"
+            short_sha="$(git rev-parse --short=8 HEAD)"
+            pkgver="0.0.0.r${count}.g${short_sha}"
+
+            pkgdir="$ROOT/pkgbuild-$name"
+            payload="$pkgdir/payload"
+            output_dir="$pkgdir/out"
+
+            rm -rf "$pkgdir"
+            mkdir -p "$payload" "$output_dir"
+            cp -a "$stage/." "$payload/"
+
+            cat > "$pkgdir/PKGBUILD" <<EOF
+          pkgname='$name'
+          pkgver='$pkgver'
+          pkgrel=1
+          pkgdesc='Dux Labs application - Ryzen 5 5600GT / Zen 3 (x86-64-v3) build'
+          arch=('x86_64')
+          url='https://github.com/duxlabs-dev'
+          license=('custom')
+          options=('!strip' '!debug' '!lto')
+          depends=($dependencies)
+          source=()
+          sha256sums=()
+
+          package() {
+            install -d "\$pkgdir"
+            cp -a "\$startdir/payload/." "\$pkgdir/"
+          }
+          EOF
+
+            cd "$pkgdir"
+            PKGDEST="$output_dir" makepkg \
+              --nodeps \
+              --cleanbuild \
+              --noconfirm \
+              --force
+
+            mapfile -t packages < <(
+              find "$output_dir" -maxdepth 1 -type f \
+                -name "${name}-*.pkg.tar.zst" \
+                ! -name '*-debug-*'
+            )
+
+            if [[ "${#packages[@]}" -ne 1 ]]; then
+              echo "Expected one main package for $name, found ${#packages[@]}"
+              find "$output_dir" -maxdepth 1 -type f -printf '%f\n'
+              return 1
+            fi
+
+            package_file="${packages[0]}"
+
+            if [[ "$publish" == "true" ]]; then
+              install -Dm644 "$package_file" \
+                "$DIST/${name}-${pkgver}-1-x86_64_v3.pkg.tar.zst"
+              echo "- **${label}** (\`${name}\` \`${pkgver}\`)" >> "$PKG_LIST_FILE"
+              echo "Created (released): ${name}-${pkgver}-1-x86_64_v3.pkg.tar.zst"
+            else
+              echo "Created (build-only, skipped release): $(basename "$package_file")"
+            fi
+          }
+
+          # If user explicitly picked dux-files in workflow_dispatch, publish it automatically
+          PUBLISH_FILES="$RELEASE_DUX_FILES"
+          [[ "$TARGET_APP" == "dux-files" ]] && PUBLISH_FILES="true"
+
+          should_build dux-calendar && build_arch_package dux-calendar-git "Dux Calendar" "$CAL_STAGE"     "$SOURCES/dux-calendar" "'dux-qt-runtime'"            true
+          should_build dux-gop      && build_arch_package dux-gop-git      "Dux GOP"      "$GOP_STAGE"     "$SOURCES/dux-gop"      ""                            true
+          should_build dux-files    && build_arch_package dux-files-git    "Dux Files"    "$FILES_STAGE"   "$SOURCES/dux-files"    "'dux-qt-runtime'"            "$PUBLISH_FILES"
+          should_build dux-greeter  && build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'dux-qt-runtime'"   true
+          should_build dux-icons    && build_arch_package dux-icons-git    "Dux Icons"    "$ICONS_STAGE"   "$SOURCES/dux-icons"    ""                            true
+          should_build dux-edit     && build_arch_package dux-edit-git     "Dux Edit"     "$EDIT_STAGE"    "$SOURCES/dux-edit"     "'dux-qt-runtime'"            true
+
+          # Generate checksums and release body
+          cd "$DIST"
+          sha256sum *.pkg.tar.zst > SHA256SUMS
+
+          cat > "$NOTES" <<EOF
+          ## Dux Apps - Arch Linux Packages
+
+          Optimized for **Ryzen 5 5600GT / Zen 3 (\`x86-64-v3\`)**:
+          - Pure Go (\`GOAMD64=v3\`, \`CGO_ENABLED=0\`, \`QTBASE=0\` for GUI apps)
+          - Clean Go binaries (\`-trimpath\`, \`-buildvcs=false\`, \`!strip\`, \`!debug\`)
+          - Maximum Zstd archive compression (\`--ultra -22\`)
+          - Build scope: \`${TARGET_APP}\`
+
+          ### Packages
+          $(cat "$PKG_LIST_FILE")
+
+          Package architecture metadata remains \`x86_64\`; the \`_x86_64_v3\` suffix identifies the optimized target.
+
+          ### Install & Verify
+          \`\`\`bash
+          sha256sum -c SHA256SUMS
+          sudo pacman -U ./*.pkg.tar.zst
+          \`\`\`
+          EOF
+          BUILD
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.check.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ needs.check.outputs.title }}
+          body_path: dux-build/dist/RELEASE_BODY.md
+          files: |
+            dux-build/dist/*.pkg.tar.zst
+            dux-build/dist/SHA256SUMS
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          make_latest: ${{ (inputs.target_app || 'all') == 'all' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
