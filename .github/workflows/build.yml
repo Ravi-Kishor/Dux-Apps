@@ -1,8 +1,8 @@
 name: Build Dux Apps - Arch Linux x86-64-v3 (Zen 3)
 
 on:
-  schedule:
-    - cron: "0 */12 * * *"
+  #schedule:
+    #- cron: "0 */12 * * *"
   workflow_dispatch:
     inputs:
       target_app:
