@@ -213,9 +213,9 @@ jobs:
           fi
           if should_build dux-icons; then
             # Official repo
-            # clone_repo dux-icons  https://github.com/duxlabs-dev/dux-icons.git &
+            clone_repo dux-icons  https://github.com/duxlabs-dev/dux-icons.git &
             # My repo (temporary fix branch)
-            clone_repo dux-icons    https://github.com/Ravi-Kishor/dux-icons.git fix/mozilla-context-fill-and-jamesdsp-alias &
+            #clone_repo dux-icons    https://github.com/Ravi-Kishor/dux-icons.git fix/mozilla-context-fill-and-jamesdsp-alias &
           fi
 
           wait
