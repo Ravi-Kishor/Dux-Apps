@@ -22,6 +22,10 @@ on:
         description: "Include dux-files-git in the GitHub Release (when building all)"
         type: boolean
         default: false
+      skip_dux_music:
+        description: "Skip building and releasing dux-music-git"
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -51,17 +55,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_APP: ${{ inputs.target_app || 'all' }}
+          SKIP_DUX_MUSIC: ${{ inputs.skip_dux_music || false }}
         run: |
           set -euo pipefail
 
           HASH=$(
             {
               echo "target=${TARGET_APP}"
-              for repo in dux-calendar dux-gop dux-files dux-edit dux-music; do
+              echo "skip_dux_music=${SKIP_DUX_MUSIC}"
+              for repo in dux-calendar dux-gop dux-files dux-edit; do
                 if [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "$repo" ]]; then
                   git ls-remote "https://github.com/duxlabs-dev/${repo}.git" HEAD | awk '{print $1}'
                 fi
               done
+              if [[ "$SKIP_DUX_MUSIC" != "true" ]] && [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "dux-music" ]]; then
+                git ls-remote "https://github.com/duxlabs-dev/dux-music.git" HEAD | awk '{print $1}'
+              fi
               if [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "dux-greeter" ]]; then
                 # Official repo
                 # git ls-remote "https://github.com/duxlabs-dev/dux-greeter.git" HEAD | awk '{print $1}'
@@ -97,7 +106,7 @@ jobs:
             echo "title=$TITLE"
             echo "skip=$SKIP"
           } >> "$GITHUB_OUTPUT"
-          echo "Target: $TARGET_APP | Hash: $HASH | Tag: $TAG | Skip: $SKIP"
+          echo "Target: $TARGET_APP | Skip dux-music: $SKIP_DUX_MUSIC | Hash: $HASH | Tag: $TAG | Skip: $SKIP"
 
   build:
     name: Build Dux Apps (Zen 3 / 5600GT)
@@ -153,12 +162,14 @@ jobs:
         env:
           TARGET_APP: ${{ inputs.target_app || 'all' }}
           RELEASE_DUX_FILES: ${{ inputs.release_dux_files || false }}
+          SKIP_DUX_MUSIC: ${{ inputs.skip_dux_music || false }}
         run: |
           runuser -u builder -- env \
             HOME="/home/builder" \
             GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
             TARGET_APP="$TARGET_APP" \
             RELEASE_DUX_FILES="$RELEASE_DUX_FILES" \
+            SKIP_DUX_MUSIC="$SKIP_DUX_MUSIC" \
             bash -s <<'BUILD'
           set -euo pipefail
 
@@ -187,6 +198,9 @@ jobs:
           export QTRUNTIME=0
 
           should_build() {
+            if [[ "$1" == "dux-music" && "$SKIP_DUX_MUSIC" == "true" ]]; then
+              return 1
+            fi
             [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "$1" ]]
           }
 
@@ -471,6 +485,7 @@ jobs:
           - Clean Go binaries (\`-trimpath\`, \`-buildvcs=false\`, \`!strip\`, \`!debug\`)
           - Maximum Zstd archive compression (\`--ultra -22\`)
           - Build scope: \`${TARGET_APP}\`
+          - Skip \`dux-music\`: \`${SKIP_DUX_MUSIC}\`
 
           ### Packages
           $(cat "$PKG_LIST_FILE")
