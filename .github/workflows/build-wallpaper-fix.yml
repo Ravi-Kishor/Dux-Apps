@@ -55,7 +55,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_APP: ${{ inputs.target_app || 'all' }}
-          SKIP_DUX_MUSIC: ${{ inputs.skip_dux_music || false }}
+          SKIP_DUX_MUSIC: ${{ inputs.skip_dux_music == null && 'true' || inputs.skip_dux_music }}
         run: |
           set -euo pipefail
 
@@ -63,7 +63,7 @@ jobs:
             {
               echo "target=${TARGET_APP}"
               echo "skip_dux_music=${SKIP_DUX_MUSIC}"
-              for repo in dux-calendar dux-gop dux-files dux-edit; do
+              for repo in dux-calendar dux-gop dux-files dux-edit dux-icons; do
                 if [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "$repo" ]]; then
                   git ls-remote "https://github.com/duxlabs-dev/${repo}.git" HEAD | awk '{print $1}'
                 fi
@@ -76,12 +76,6 @@ jobs:
                 # git ls-remote "https://github.com/duxlabs-dev/dux-greeter.git" HEAD | awk '{print $1}'
                 # My repo (temporary fix branch)
                 git ls-remote "https://github.com/Ravi-Kishor/dux-greeter.git" "refs/heads/fix/cache-greeter-wallpaper" | awk '{print $1}'
-              fi
-              if [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "dux-icons" ]]; then
-                # Official repo
-                # git ls-remote "https://github.com/duxlabs-dev/dux-icons.git" HEAD | awk '{print $1}'
-                # My repo (temporary fix branch)
-                git ls-remote "https://github.com/Ravi-Kishor/dux-icons.git" "refs/heads/fix/mozilla-context-fill-and-jamesdsp-alias" | awk '{print $1}'
               fi
             } | sha256sum | cut -c1-12
           )
@@ -162,7 +156,7 @@ jobs:
         env:
           TARGET_APP: ${{ inputs.target_app || 'all' }}
           RELEASE_DUX_FILES: ${{ inputs.release_dux_files || false }}
-          SKIP_DUX_MUSIC: ${{ inputs.skip_dux_music || false }}
+          SKIP_DUX_MUSIC: ${{ inputs.skip_dux_music == null && 'true' || inputs.skip_dux_music }}
         run: |
           runuser -u builder -- env \
             HOME="/home/builder" \
@@ -198,8 +192,9 @@ jobs:
           export QTRUNTIME=0
 
           should_build() {
-            if [[ "$1" == "dux-music" && "$SKIP_DUX_MUSIC" == "true" ]]; then
-              return 1
+            if [[ "$1" == "dux-music" ]]; then
+              [[ "$TARGET_APP" == "dux-music" ]] && return 0
+              [[ "$SKIP_DUX_MUSIC" == "true" ]] && return 1
             fi
             [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "$1" ]]
           }
@@ -221,17 +216,12 @@ jobs:
           should_build dux-files    && clone_repo dux-files    https://github.com/duxlabs-dev/dux-files.git &
           should_build dux-edit     && clone_repo dux-edit     https://github.com/duxlabs-dev/dux-edit.git &
           should_build dux-music    && clone_repo dux-music    https://github.com/duxlabs-dev/dux-music.git &
+          should_build dux-icons    && clone_repo dux-icons    https://github.com/duxlabs-dev/dux-icons.git &
           if should_build dux-greeter; then
             # Official repo
             # clone_repo dux-greeter https://github.com/duxlabs-dev/dux-greeter.git &
             # My repo (temporary fix branch)
             clone_repo dux-greeter   https://github.com/Ravi-Kishor/dux-greeter.git fix/cache-greeter-wallpaper &
-          fi
-          if should_build dux-icons; then
-            # Official repo
-            clone_repo dux-icons  https://github.com/duxlabs-dev/dux-icons.git &
-            # My repo (temporary fix branch)
-            #clone_repo dux-icons    https://github.com/Ravi-Kishor/dux-icons.git fix/mozilla-context-fill-and-jamesdsp-alias &
           fi
 
           wait
@@ -316,6 +306,10 @@ jobs:
             for bin in "$ICONS_STAGE"/usr/bin/*; do
               if [[ -x "$bin" && -f "$bin" && ! -L "$bin" ]]; then
                 finalize_go_binary "$bin"
+                if readelf -S "$bin" | grep -q '\.debug_info'; then
+                  strip --strip-all "$bin"
+                  ls -lh "$bin"
+                fi
               fi
             done
           fi
