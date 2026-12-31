@@ -160,7 +160,6 @@ jobs:
             TARGET_APP="$TARGET_APP" \
             RELEASE_DUX_FILES="$RELEASE_DUX_FILES" \
             bash -s <<'BUILD'
-
           set -euo pipefail
 
           ROOT="$GITHUB_WORKSPACE/dux-build"
@@ -303,10 +302,6 @@ jobs:
             for bin in "$ICONS_STAGE"/usr/bin/*; do
               if [[ -x "$bin" && -f "$bin" && ! -L "$bin" ]]; then
                 finalize_go_binary "$bin"
-                if readelf -S "$bin" | grep -q '\.debug_info'; then
-                  strip --strip-all "$bin"
-                  ls -lh "$bin"
-                fi
               fi
             done
           fi
@@ -330,9 +325,39 @@ jobs:
             MUSIC_STAGE="$STAGES/dux-music"
             mkdir -p "$MUSIC_STAGE"
             cd "$SOURCES/dux-music"
-            make -j"${NPROC}" QTBASE=0 QTRUNTIME=0
+            make -j"${NPROC}" QTBASE=0 QTRUNTIME=0 GOFLAGS="-trimpath -buildvcs=false"
             make QTBASE=0 QTRUNTIME=0 PREFIX=/usr DESTDIR="$MUSIC_STAGE" install
             test -x "$MUSIC_STAGE/usr/bin/dmusic"
+
+            # Replace any upstream limusic icons in the staged package with embedded YT-Music SVG
+            find "$MUSIC_STAGE/usr/share/icons" -type f -iname '*limusic*' -delete 2>/dev/null || true
+            install -Dm644 /dev/stdin "$MUSIC_STAGE/usr/share/icons/hicolor/scalable/apps/yt-music.svg" <<'ICON'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+            <defs>
+              <linearGradient id="ytmRed" x1="12%" y1="8%" x2="88%" y2="92%">
+                <stop offset="0%" stop-color="#FF3B30"/>
+                <stop offset="55%" stop-color="#E60023"/>
+                <stop offset="100%" stop-color="#A80014"/>
+              </linearGradient>
+              <filter id="ytmShadow" x="-12%" y="-12%" width="124%" height="124%">
+                <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.28"/>
+              </filter>
+            </defs>
+
+            <circle cx="256" cy="256" r="212" fill="url(#ytmRed)" filter="url(#ytmShadow)"/>
+            <circle cx="256" cy="256" r="154" fill="none" stroke="#FFFFFF" stroke-width="18" opacity="0.95"/>
+            <polygon points="216,178 216,334 348,256" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="10" stroke-linejoin="round"/>
+          </svg>
+          ICON
+            install -dm755 "$MUSIC_STAGE/usr/share/pixmaps"
+            ln -sfn /usr/share/icons/hicolor/scalable/apps/yt-music.svg "$MUSIC_STAGE/usr/share/pixmaps/yt-music.svg"
+
+            # Point staged desktop entry to yt-music if present
+            if [[ -d "$MUSIC_STAGE/usr/share/applications" ]]; then
+              find "$MUSIC_STAGE/usr/share/applications" -type f -name '*.desktop' \
+                -exec sed -i 's/^Icon=.*/Icon=yt-music/' {} +
+            fi
+
             add_docs "$SOURCES/dux-music" "$MUSIC_STAGE" dux-music-git
             finalize_go_binary "$MUSIC_STAGE/usr/bin/dmusic"
           fi
@@ -349,6 +374,9 @@ jobs:
             local repo="$4"
             local dependencies="$5"
             local publish="${6:-true}"
+            local pkgdesc="${7:-Dux Labs application - Ryzen 5 5600GT / Zen 3 (x86-64-v3) build}"
+            local license="${8:-custom}"
+            local optdepends="${9:-}"
 
             local count short_sha pkgver pkgdir payload output_dir package_file
             local -a packages
@@ -370,12 +398,13 @@ jobs:
           pkgname='$name'
           pkgver='$pkgver'
           pkgrel=1
-          pkgdesc='Dux Labs application - Ryzen 5 5600GT / Zen 3 (x86-64-v3) build'
+          pkgdesc='$pkgdesc'
           arch=('x86_64')
           url='https://github.com/duxlabs-dev'
-          license=('custom')
+          license=('$license')
           options=('!strip' '!debug' '!lto')
           depends=($dependencies)
+          optdepends=($optdepends)
           source=()
           sha256sums=()
 
@@ -420,13 +449,15 @@ jobs:
           PUBLISH_FILES="$RELEASE_DUX_FILES"
           [[ "$TARGET_APP" == "dux-files" ]] && PUBLISH_FILES="true"
 
+          MUSIC_OPTDEPS="'mpv: gapless, crossfade, EQ, loudness normalization and multi-output' 'yt-dlp: fallback for YouTube Music streams' 'deno: JS runtime for yt-dlp YouTube player extraction' 'ffmpeg: loudness/silence measurement and lyrics timing' 'pipewire: multi-output and equalizer support' 'wireplumber: PipeWire session management' 'libsecret: save sign-in tokens in keyring'"
+
           should_build dux-calendar && build_arch_package dux-calendar-git "Dux Calendar" "$CAL_STAGE"     "$SOURCES/dux-calendar" "'dux-qt-runtime'"            true
           should_build dux-gop      && build_arch_package dux-gop-git      "Dux GOP"      "$GOP_STAGE"     "$SOURCES/dux-gop"      ""                            true
           should_build dux-files    && build_arch_package dux-files-git    "Dux Files"    "$FILES_STAGE"   "$SOURCES/dux-files"    "'dux-qt-runtime'"            "$PUBLISH_FILES"
           should_build dux-greeter  && build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'dux-qt-runtime'"   true
           should_build dux-icons    && build_arch_package dux-icons-git    "Dux Icons"    "$ICONS_STAGE"   "$SOURCES/dux-icons"    ""                            true
           should_build dux-edit     && build_arch_package dux-edit-git     "Dux Edit"     "$EDIT_STAGE"    "$SOURCES/dux-edit"     "'dux-qt-runtime'"            true
-          should_build dux-music    && build_arch_package dux-music-git    "Dux Music"    "$MUSIC_STAGE"   "$SOURCES/dux-music"    "'dux-qt-runtime'"            true
+          should_build dux-music    && build_arch_package dux-music-git    "Dux Music"    "$MUSIC_STAGE"   "$SOURCES/dux-music"    "'dux-qt-runtime'"            true "Dux Music player (YTM + embedded YT-Music icon) - Ryzen 5 5600GT / Zen 3 (x86-64-v3) build" "MIT" "$MUSIC_OPTDEPS"
 
           # Generate checksums and release body
           cd "$DIST"
