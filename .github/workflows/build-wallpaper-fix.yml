@@ -25,7 +25,7 @@ on:
       skip_dux_music:
         description: "Skip building and releasing dux-music-git"
         type: boolean
-        default: false
+        default: true
   push:
     branches:
       - main
