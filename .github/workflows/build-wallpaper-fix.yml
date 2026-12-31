@@ -185,6 +185,7 @@ jobs:
           export GOTOOLCHAIN=local
           export GOFLAGS="-trimpath -buildvcs=false"
           export QTBASE=0
+          export QTRUNTIME=0
 
           should_build() {
             [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "$1" ]]
@@ -324,13 +325,13 @@ jobs:
             done
           fi
 
-          # Build Dux Music (QTBASE=0: pure Go binary loading external runtime)
+          # Build Dux Music (QTBASE=0 QTRUNTIME=0: pure Go binary loading external runtime)
           if should_build dux-music; then
             MUSIC_STAGE="$STAGES/dux-music"
             mkdir -p "$MUSIC_STAGE"
             cd "$SOURCES/dux-music"
-            make -j"${NPROC}" QTBASE=0
-            make QTBASE=0 PREFIX=/usr DESTDIR="$MUSIC_STAGE" install
+            make -j"${NPROC}" QTBASE=0 QTRUNTIME=0
+            make QTBASE=0 QTRUNTIME=0 PREFIX=/usr DESTDIR="$MUSIC_STAGE" install
             test -x "$MUSIC_STAGE/usr/bin/dmusic"
             add_docs "$SOURCES/dux-music" "$MUSIC_STAGE" dux-music-git
             finalize_go_binary "$MUSIC_STAGE/usr/bin/dmusic"
@@ -435,7 +436,7 @@ jobs:
           ## Dux Apps - Arch Linux Packages
 
           Optimized for **Ryzen 5 5600GT / Zen 3 (\`x86-64-v3\`)**:
-          - Pure Go (\`GOAMD64=v3\`, \`CGO_ENABLED=0\`, \`QTBASE=0\` for GUI apps)
+          - Pure Go (\`GOAMD64=v3\`, \`CGO_ENABLED=0\`, \`QTBASE=0\` / \`QTRUNTIME=0\` for GUI apps)
           - Clean Go binaries (\`-trimpath\`, \`-buildvcs=false\`, \`!strip\`, \`!debug\`)
           - Maximum Zstd archive compression (\`--ultra -22\`)
           - Build scope: \`${TARGET_APP}\`
