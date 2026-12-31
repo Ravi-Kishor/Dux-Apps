@@ -17,6 +17,7 @@ on:
           - dux-greeter
           - dux-icons
           - dux-edit
+          - dux-music
       release_dux_files:
         description: "Include dux-files-git in the GitHub Release (when building all)"
         type: boolean
@@ -56,7 +57,7 @@ jobs:
           HASH=$(
             {
               echo "target=${TARGET_APP}"
-              for repo in dux-calendar dux-gop dux-files dux-edit; do
+              for repo in dux-calendar dux-gop dux-files dux-edit dux-music; do
                 if [[ "$TARGET_APP" == "all" || "$TARGET_APP" == "$repo" ]]; then
                   git ls-remote "https://github.com/duxlabs-dev/${repo}.git" HEAD | awk '{print $1}'
                 fi
@@ -205,6 +206,7 @@ jobs:
           should_build dux-gop      && clone_repo dux-gop      https://github.com/duxlabs-dev/dux-gop.git &
           should_build dux-files    && clone_repo dux-files    https://github.com/duxlabs-dev/dux-files.git &
           should_build dux-edit     && clone_repo dux-edit     https://github.com/duxlabs-dev/dux-edit.git &
+          should_build dux-music    && clone_repo dux-music    https://github.com/duxlabs-dev/dux-music.git &
           if should_build dux-greeter; then
             # Official repo
             # clone_repo dux-greeter https://github.com/duxlabs-dev/dux-greeter.git &
@@ -322,6 +324,18 @@ jobs:
             done
           fi
 
+          # Build Dux Music (QTBASE=0: pure Go binary loading external runtime)
+          if should_build dux-music; then
+            MUSIC_STAGE="$STAGES/dux-music"
+            mkdir -p "$MUSIC_STAGE"
+            cd "$SOURCES/dux-music"
+            make -j"${NPROC}" QTBASE=0
+            make QTBASE=0 PREFIX=/usr DESTDIR="$MUSIC_STAGE" install
+            test -x "$MUSIC_STAGE/usr/bin/dmusic"
+            add_docs "$SOURCES/dux-music" "$MUSIC_STAGE" dux-music-git
+            finalize_go_binary "$MUSIC_STAGE/usr/bin/dmusic"
+          fi
+
           # Initialize dynamic release notes
           PKG_LIST_FILE="$ROOT/released_packages.md"
           : > "$PKG_LIST_FILE"
@@ -411,6 +425,7 @@ jobs:
           should_build dux-greeter  && build_arch_package dux-greeter      "Dux Greeter"  "$GREETER_STAGE" "$SOURCES/dux-greeter"  "'greetd' 'dux-qt-runtime'"   true
           should_build dux-icons    && build_arch_package dux-icons-git    "Dux Icons"    "$ICONS_STAGE"   "$SOURCES/dux-icons"    ""                            true
           should_build dux-edit     && build_arch_package dux-edit-git     "Dux Edit"     "$EDIT_STAGE"    "$SOURCES/dux-edit"     "'dux-qt-runtime'"            true
+          should_build dux-music    && build_arch_package dux-music-git    "Dux Music"    "$MUSIC_STAGE"   "$SOURCES/dux-music"    "'dux-qt-runtime'"            true
 
           # Generate checksums and release body
           cd "$DIST"
